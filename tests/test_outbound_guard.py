@@ -132,3 +132,58 @@ def test_default_allow_list_needs_no_environment(monkeypatch: pytest.MonkeyPatch
         {"gateway.internal.corp", "review-queue.internal.corp"}
     )
 
+
+
+def test_tagged_bare_httpx_client_records_business_name(audit_log: Path) -> None:
+    """A tagged client is named in the audit log, not the library entry point."""
+    outbound.install_global_guard()
+    client = outbound.tag_client(httpx.Client(), "ops-gateway")
+    with pytest.raises(outbound.OutboundBlocked) as excinfo:
+        client.get("https://social-platform.example/x")
+    assert excinfo.value.client == "ops-gateway"
+    entries = _entries(audit_log)
+    assert entries[-1]["client"] == "ops-gateway"
+    assert entries[-1]["host"] == "social-platform.example"
+
+
+def test_untagged_bare_client_is_recorded_as_stdlib(audit_log: Path) -> None:
+    outbound.install_global_guard()
+    with pytest.raises(outbound.OutboundBlocked) as excinfo:
+        httpx.Client().get("https://social-platform.example/x")
+    assert excinfo.value.client == "stdlib:httpx.Client"
+    assert _entries(audit_log)[-1]["client"] == "stdlib:httpx.Client"
+
+
+def test_async_httpx_client_is_blocked(audit_log: Path) -> None:
+    """AsyncClient.send is patched too, so async code cannot bypass the list."""
+    import asyncio
+
+    outbound.install_global_guard()
+    client = outbound.tag_client(httpx.AsyncClient(), "ops-gateway")
+
+    async def attempt() -> None:
+        await client.get("https://social-platform.example/x")
+
+    with pytest.raises(outbound.OutboundBlocked) as excinfo:
+        asyncio.run(attempt())
+    assert excinfo.value.client == "ops-gateway"
+    assert _entries(audit_log)[-1]["decision"] == "deny"
+
+
+def test_aiohttp_is_blocked_when_installed(audit_log: Path) -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+    import asyncio
+
+    outbound.install_global_guard()
+
+    async def attempt() -> None:
+        session = outbound.tag_client(aiohttp.ClientSession(), "ops-broadcast")
+        try:
+            await session.get("https://broadcast.example/v1/publish")
+        finally:
+            await session.close()
+
+    with pytest.raises(outbound.OutboundBlocked) as excinfo:
+        asyncio.run(attempt())
+    assert excinfo.value.client == "ops-broadcast"
+    assert _entries(audit_log)[-1]["host"] == "broadcast.example"

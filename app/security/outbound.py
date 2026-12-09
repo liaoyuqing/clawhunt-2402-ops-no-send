@@ -174,8 +174,7 @@ def guarded_httpx_client(
         transport=WhitelistTransport(delegate, client_name=client_name),
         timeout=timeout,
     )
-    client._ops_client_name = client_name  # audit attribution for the global guard
-    return client
+    return tag_client(client, client_name)  # audit attribution for the global guard
 
 
 def guarded_requests_session(
@@ -192,8 +191,32 @@ def guarded_requests_session(
     )
     session.mount("http://", adapter)
     session.mount("https://", adapter)
-    session._ops_client_name = client_name  # audit attribution for the global guard
-    return session
+    return tag_client(session, client_name)  # audit attribution for the global guard
+
+
+CLIENT_ATTR = "_ops_client"
+
+
+def tag_client(client: object, name: str) -> object:
+    """Declare the business identity of any HTTP client. Returns the client.
+
+    A client built straight from the library (httpx.Client(), aiohttp
+    ClientSession) has no business name, so the global guard would otherwise
+    have to record a library entry point. Tagging keeps the audit log honest:
+    it names the caller that tried to send, not the plumbing.
+    """
+    if not name or not str(name).strip():
+        raise ValueError("client name must be a non-empty business name")
+    setattr(client, CLIENT_ATTR, str(name).strip())
+    return client
+
+
+def client_label(obj: object, fallback: str) -> str:
+    """Business name from tag_client(), else a namespaced library fallback."""
+    tagged = getattr(obj, CLIENT_ATTR, None)
+    if tagged:
+        return str(tagged)
+    return "stdlib:" + fallback
 
 
 def check_url(url: object, *, client: str) -> None:
@@ -228,19 +251,20 @@ def install_global_guard() -> bool:
     })
 
     def guarded_client_send(self, request, *args, **kwargs):
-        # Guarded factories tag their client, so the audit entry keeps the
-        # business name (ops-gateway / ops-review-queue) instead of the library
-        # entry point that happened to send the request.
-        label = getattr(self, "_ops_client_name", "httpx.Client.send")
+        # Tagged clients keep their business name; an untagged one is recorded
+        # as stdlib:httpx.Client so the audit line never claims a business name
+        # it was not given.
+        label = client_label(self, "httpx.Client")
         check_url(request.url, client=label)
         return native_client_send(self, request, *args, **kwargs)
 
     async def guarded_async_send(self, request, *args, **kwargs):
-        check_url(request.url, client="httpx.AsyncClient.send")
+        label = client_label(self, "httpx.AsyncClient")
+        check_url(request.url, client=label)
         return await native_async_send(self, request, *args, **kwargs)
 
     def guarded_httpx_request(method, url, *args, **kwargs):
-        check_url(url, client="httpx.request")
+        check_url(url, client="stdlib:httpx.request")
         return native_httpx_request(method, url, *args, **kwargs)
 
     for fn, label in (
@@ -261,8 +285,30 @@ def install_global_guard() -> bool:
         _install_requests_guard(requests)
         _REQUESTS_PATCHED = True
 
+    # aiohttp is optional too: an async service may use it instead of httpx.
+    try:
+        import aiohttp
+    except ImportError:
+        pass
+    else:
+        _install_aiohttp_guard(aiohttp)
+
     _INSTALLED = True
     return True
+
+
+def _install_aiohttp_guard(aiohttp_module) -> None:
+    """Patch aiohttp.ClientSession._request when aiohttp is installed."""
+    native_request = aiohttp_module.ClientSession._request
+    _ORIGINALS["aiohttp.ClientSession._request"] = native_request
+
+    async def guarded_request(self, method, str_or_url, *args, **kwargs):
+        label = client_label(self, "aiohttp.ClientSession")
+        check_url(str_or_url, client=label)
+        return await native_request(self, method, str_or_url, *args, **kwargs)
+
+    setattr(guarded_request, "_ops_global_guard", "aiohttp.ClientSession._request")
+    aiohttp_module.ClientSession._request = guarded_request
 
 
 def _install_requests_guard(requests_module) -> None:
@@ -275,12 +321,12 @@ def _install_requests_guard(requests_module) -> None:
     })
 
     def guarded_send(self, request, *args, **kwargs):
-        label = getattr(self, "_ops_client_name", "requests.Session.send")
+        label = client_label(self, "requests.Session")
         check_url(request.url, client=label)
         return native_send(self, request, *args, **kwargs)
 
     def guarded_request(method, url, *args, **kwargs):
-        check_url(url, client="requests.request")
+        check_url(url, client="stdlib:requests.request")
         return native_request(method, url, *args, **kwargs)
 
     setattr(guarded_send, "_ops_global_guard", "requests.Session.send")
