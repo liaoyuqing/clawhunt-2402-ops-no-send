@@ -2,5 +2,5 @@ command: python -m pytest -q tests/test_ci_gate.py -k send_route
 exit_code: 0
 
 ..                                                                       [100%]
-2 passed, 4 deselected in 1.03s
+2 passed, 4 deselected in 0.90s
 

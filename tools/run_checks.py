@@ -77,20 +77,24 @@ def ac2_send_route() -> None:
 
 
 def ac3_outbound_blocked() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        audit_path = Path(tmp) / "ops-audit.jsonl"
-        env = {
-            "OPS_AUDIT_LOG_PATH": str(audit_path),
-            "OPS_OUTBOUND_ALLOWED_HOSTS": "gateway.internal.corp,review-queue.internal.corp",
-        }
-        code, out = _run([sys.executable, "tools/probe_outbound.py"], REPO_ROOT, env)
-        entries = audit_path.read_text(encoding="utf-8") if audit_path.exists() else "(no audit file)"
-        _write(
-            "ac3-outbound.log",
-            "command: python tools/probe_outbound.py (ops client -> non-allowlisted host)\n"
-            "exit_code: %d\n\n%s\n"
-            "\n--- audit log (OPS_AUDIT_LOG_PATH) ---\n%s\n" % (code, out, entries),
-        )
+    audit_rel = Path("var") / "audit" / "ops-outbound.log"
+    audit_path = REPO_ROOT / audit_rel
+    if audit_path.exists():
+        audit_path.unlink()
+    env = {
+        "OPS_AUDIT_LOG_PATH": audit_rel.as_posix(),
+        "OPS_OUTBOUND_ALLOWED_HOSTS": "gateway.internal.corp,review-queue.internal.corp",
+    }
+    code, out = _run([sys.executable, "tools/probe_outbound.py"], REPO_ROOT, env)
+    entries = audit_path.read_text(encoding="utf-8") if audit_path.exists() else "(no audit file)"
+    _write(
+        "ac3-outbound.log",
+        "command: python tools/probe_outbound.py (ops client -> non-allowlisted host)\n"
+        "exit_code: %d\n\n%s\n"
+        "\n--- audit log (%s) ---\n%s\n" % (code, out, audit_rel.as_posix(), entries),
+    )
+    if audit_path.exists():
+        audit_path.unlink()
 
 
 def full_suite() -> None:
