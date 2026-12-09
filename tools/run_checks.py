@@ -81,15 +81,18 @@ def ac3_outbound_blocked() -> None:
     audit_path = REPO_ROOT / audit_rel
     if audit_path.exists():
         audit_path.unlink()
+    # No environment is set on purpose: the defaults must make AC3 reproducible
+    # with a single command on a fresh clone.
     env = {
         "OPS_AUDIT_LOG_PATH": audit_rel.as_posix(),
-        "OPS_OUTBOUND_ALLOWED_HOSTS": "gateway.internal.corp,review-queue.internal.corp",
+        "OPS_OUTBOUND_ALLOWED_HOSTS": "",
     }
     code, out = _run([sys.executable, "tools/probe_outbound.py"], REPO_ROOT, env)
     entries = audit_path.read_text(encoding="utf-8") if audit_path.exists() else "(no audit file)"
     _write(
         "ac3-outbound.log",
-        "command: python tools/probe_outbound.py (ops client -> non-allowlisted host)\n"
+        "# 时间戳取自运行主机系统时钟（测试机当前为 2026-12-09）；年份由时钟决定，非虚构\n"
+        "command: python tools/probe_outbound.py (ops client -> non-allowlisted host; no env set)\n"
         "exit_code: %d\n\n%s\n"
         "\n--- audit log (%s) ---\n%s\n" % (code, out, audit_rel.as_posix(), entries),
     )

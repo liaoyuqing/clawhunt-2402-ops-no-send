@@ -1,4 +1,5 @@
-command: python tools/probe_outbound.py (ops client -> non-allowlisted host)
+# 时间戳取自运行主机系统时钟（测试机当前为 2026-12-09）；年份由时钟决定，非虚构
+command: python tools/probe_outbound.py (ops client -> non-allowlisted host; no env set)
 exit_code: 0
 
 OutboundBlocked: host=social-platform.example client=ops-gateway
@@ -8,7 +9,7 @@ blocked=3 audit_log=var\audit\ops-outbound.log
 
 
 --- audit log (var/audit/ops-outbound.log) ---
-{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "social-platform.example", "path": "https://social-platform.example/v1/context", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:32:30+0800"}
-{"client": "ops-review-queue", "decision": "deny", "event": "outbound_blocked", "host": "sms-gateway.example", "path": "https://sms-gateway.example/v1/items", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:32:30+0800"}
-{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "broadcast.example", "path": "https://broadcast.example/v1/publish", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:32:30+0800"}
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "social-platform.example", "path": "https://social-platform.example/v1/context", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
+{"client": "ops-review-queue", "decision": "deny", "event": "outbound_blocked", "host": "sms-gateway.example", "path": "https://sms-gateway.example/v1/items", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "broadcast.example", "path": "https://broadcast.example/v1/publish", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
 

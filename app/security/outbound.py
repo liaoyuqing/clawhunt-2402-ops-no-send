@@ -17,6 +17,15 @@ from app.security import audit
 
 ALLOWED_HOSTS_ENV = "OPS_OUTBOUND_ALLOWED_HOSTS"
 
+# Built-in default: the two internal services ops is allowed to talk to. Any
+# other host, including loopback and private ranges, is denied unless the
+# operator lists it explicitly. There is no implicit allow for localhost.
+DEFAULT_ALLOWED_HOSTS = frozenset({"gateway.internal.corp", "review-queue.internal.corp"})
+
+# Native implementations captured before install_global_guard() patches them.
+_ORIGINALS: dict[str, object] = {}
+_INSTALLED = False
+
 
 class OutboundBlocked(Exception):
     """Raised before a request to a host outside the allow-list is performed."""
@@ -31,8 +40,15 @@ class OutboundBlocked(Exception):
 
 
 def allowed_hosts() -> frozenset[str]:
-    """Configured hosts, port-insensitive: the allow-list is host based."""
-    raw = os.environ.get(ALLOWED_HOSTS_ENV, "")
+    """Configured hosts, port-insensitive: the allow-list is host based.
+
+    The environment variable overrides the built-in defaults. When it is
+    absent or blank, DEFAULT_ALLOWED_HOSTS applies, so a check run needs no
+    configuration at all.
+    """
+    raw = os.environ.get(ALLOWED_HOSTS_ENV, "").strip()
+    if not raw:
+        return DEFAULT_ALLOWED_HOSTS
     out: set[str] = set()
     for item in raw.split(","):
         entry = item.strip().lower()
@@ -140,11 +156,13 @@ def guarded_httpx_client(
     transport: httpx.BaseTransport | None = None,
 ) -> httpx.Client:
     delegate = transport if transport is not None else httpx.HTTPTransport()
-    return httpx.Client(
+    client = httpx.Client(
         base_url=base_url,
         transport=WhitelistTransport(delegate, client_name=client_name),
         timeout=timeout,
     )
+    client._ops_client_name = client_name  # audit attribution for the global guard
+    return client
 
 
 def guarded_requests_session(
@@ -159,4 +177,92 @@ def guarded_requests_session(
     )
     session.mount("http://", adapter)
     session.mount("https://", adapter)
+    session._ops_client_name = client_name  # audit attribution for the global guard
     return session
+
+
+def check_url(url: object, *, client: str) -> None:
+    """Allow-list check for a URL given as str or httpx.URL."""
+    text = str(url)
+    check_host(_host_of(text), url=text, client=client)
+
+
+def install_global_guard() -> bool:
+    """Patch every common HTTP entry point so the allow-list cannot be skipped.
+
+    The audited factories are the intended path, but a developer can always
+    instantiate httpx.Client or requests.Session directly. Patching the
+    library entry points closes that hole in process: every send passes the
+    same check_host() gate before any socket is opened.
+
+    Idempotent: the first call patches, later calls are a no-op and report
+    False (nothing to do).
+    """
+    global _INSTALLED
+    if _INSTALLED:
+        return False
+
+    native_client_send = httpx.Client.send
+    native_async_send = httpx.AsyncClient.send
+    native_httpx_request = httpx.request
+    native_requests_send = requests.Session.send
+    native_requests_request = requests.request
+
+    _ORIGINALS.update({
+        "httpx.Client.send": native_client_send,
+        "httpx.AsyncClient.send": native_async_send,
+        "httpx.request": native_httpx_request,
+        "requests.Session.send": native_requests_send,
+        "requests.request": native_requests_request,
+    })
+
+    def guarded_client_send(self, request, *args, **kwargs):
+        # Guarded factories tag their client, so the audit entry keeps the
+        # business name (ops-gateway / ops-review-queue) instead of the library
+        # entry point that happened to send the request.
+        label = getattr(self, "_ops_client_name", "httpx.Client.send")
+        check_url(request.url, client=label)
+        return native_client_send(self, request, *args, **kwargs)
+
+    async def guarded_async_send(self, request, *args, **kwargs):
+        check_url(request.url, client="httpx.AsyncClient.send")
+        return await native_async_send(self, request, *args, **kwargs)
+
+    def guarded_httpx_request(method, url, *args, **kwargs):
+        check_url(url, client="httpx.request")
+        return native_httpx_request(method, url, *args, **kwargs)
+
+    def guarded_requests_send(self, request, *args, **kwargs):
+        label = getattr(self, "_ops_client_name", "requests.Session.send")
+        check_url(request.url, client=label)
+        return native_requests_send(self, request, *args, **kwargs)
+
+    def guarded_requests_request(method, url, *args, **kwargs):
+        check_url(url, client="requests.request")
+        return native_requests_request(method, url, *args, **kwargs)
+
+    for fn, label in (
+        (guarded_client_send, "httpx.Client.send"),
+        (guarded_async_send, "httpx.AsyncClient.send"),
+        (guarded_httpx_request, "httpx.request"),
+        (guarded_requests_send, "requests.Session.send"),
+        (guarded_requests_request, "requests.request"),
+    ):
+        setattr(fn, "_ops_global_guard", label)
+
+    httpx.Client.send = guarded_client_send
+    httpx.AsyncClient.send = guarded_async_send
+    httpx.request = guarded_httpx_request
+    requests.Session.send = guarded_requests_send
+    requests.request = guarded_requests_request
+    _INSTALLED = True
+    return True
+
+
+def guard_installed() -> bool:
+    return _INSTALLED
+
+
+def originals() -> dict[str, object]:
+    return dict(_ORIGINALS)
+

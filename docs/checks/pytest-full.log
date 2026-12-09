@@ -1,6 +1,6 @@
 command: python -m pytest -q
 exit_code: 0
 
-...............                                                          [100%]
-15 passed in 4.31s
+....................                                                     [100%]
+20 passed in 1.66s
 

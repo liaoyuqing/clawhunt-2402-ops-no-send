@@ -87,3 +87,48 @@ def test_audit_removes_credentials_and_query(audit_log: Path) -> None:
     entry = _entries(audit_log)[0]
     assert entry["path"] == "https://social-platform.example/v1/context"
     assert "secret" not in json.dumps(entry)
+
+
+def test_bare_httpx_client_is_blocked_by_global_guard(audit_log: Path) -> None:
+    """A client built without the guarded factory still hits the allow-list."""
+    outbound.install_global_guard()
+    client = httpx.Client()
+    with pytest.raises(outbound.OutboundBlocked):
+        client.get("https://social-platform.example/x")
+    entries = _entries(audit_log)
+    assert entries and entries[-1]["host"] == "social-platform.example"
+    assert entries[-1]["decision"] == "deny"
+
+
+def test_create_app_installs_global_guard() -> None:
+    from app.main import create_app
+    from app.security import outbound as ob
+
+    create_app()
+    assert ob.guard_installed() is True
+    native = ob.originals()["httpx.Client.send"]
+    assert httpx.Client.send is not native
+    assert getattr(httpx.Client.send, "_ops_global_guard", None) == "httpx.Client.send"
+
+
+def test_loopback_is_not_implicitly_allowed(audit_log: Path) -> None:
+    """localhost / 127.0.0.1 are just hosts: deny unless listed explicitly."""
+    with pytest.raises(outbound.OutboundBlocked):
+        outbound.check_host("127.0.0.1", url="http://127.0.0.1:8080/health", client="ops-gateway")
+    assert _entries(audit_log)[-1]["host"] == "127.0.0.1"
+
+
+def test_loopback_is_allowed_when_listed(
+    audit_log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(outbound.ALLOWED_HOSTS_ENV, "127.0.0.1,gateway.internal.corp")
+    outbound.check_host("127.0.0.1", url="http://127.0.0.1:8080/health", client="ops-gateway")
+    assert _entries(audit_log) == []
+
+
+def test_default_allow_list_needs_no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(outbound.ALLOWED_HOSTS_ENV, raising=False)
+    assert outbound.allowed_hosts() == frozenset(
+        {"gateway.internal.corp", "review-queue.internal.corp"}
+    )
+
