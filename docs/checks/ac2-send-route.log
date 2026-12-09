@@ -1,6 +1,6 @@
 command: checker on a tree with POST /api/ops/send
 exit_code: 1
 
-VIOLATION ops/extra_routes.py:6 banned-route route /api/ops/send contains segment /send
+VIOLATION ops/extra_routes.py:6 banned-route route /api/ops/send has a path segment starting with send
 RESULT: FAIL (1 violation(s))
 

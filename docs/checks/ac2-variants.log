@@ -1,0 +1,7 @@
+command: checker on a tree with POST /api/ops/sends and POST /api/ops/send/2
+exit_code: 1
+
+VIOLATION ops/variant_routes.py:6 banned-route route /api/ops/sends has a path segment starting with send
+VIOLATION ops/variant_routes.py:11 banned-route route /api/ops/send/2 has a path segment starting with send
+RESULT: FAIL (2 violation(s))
+

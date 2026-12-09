@@ -24,10 +24,19 @@ class RouteGuardError(AssertionError):
 
 
 def banned_segment_in(path: str) -> str | None:
-    lowered = path.lower()
-    for segment in BANNED_SEGMENTS:
-        if "/" + segment in lowered:
-            return segment
+    """Return the banned word when a path segment starts with it.
+
+    A segment only has to *start* with send/publish/push/broadcast, so
+    /sends, /send/2 and /sender are all refused. This deliberately kills a
+    few innocent names (a future /publisher-report would be refused too):
+    for a no-send boundary, over-blocking is the safe direction.
+    """
+    for segment in path.lower().split("/"):
+        if not segment:
+            continue
+        for word in BANNED_SEGMENTS:
+            if segment.startswith(word):
+                return word
     return None
 
 

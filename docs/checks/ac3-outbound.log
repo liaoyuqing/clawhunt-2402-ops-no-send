@@ -9,7 +9,7 @@ blocked=3 audit_log=var\audit\ops-outbound.log
 
 
 --- audit log (var/audit/ops-outbound.log) ---
-{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "social-platform.example", "path": "https://social-platform.example/v1/context", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
-{"client": "ops-review-queue", "decision": "deny", "event": "outbound_blocked", "host": "sms-gateway.example", "path": "https://sms-gateway.example/v1/items", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
-{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "broadcast.example", "path": "https://broadcast.example/v1/publish", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:09:15+0800"}
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "social-platform.example", "path": "https://social-platform.example/v1/context", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:43:06+0800"}
+{"client": "ops-review-queue", "decision": "deny", "event": "outbound_blocked", "host": "sms-gateway.example", "path": "https://sms-gateway.example/v1/items", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:43:07+0800"}
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "broadcast.example", "path": "https://broadcast.example/v1/publish", "reason": "host_not_allowlisted", "ts": "2026-12-09T12:43:07+0800"}
 

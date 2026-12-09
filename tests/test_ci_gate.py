@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 from fastapi import APIRouter, FastAPI
@@ -80,7 +81,7 @@ def test_branch_that_adds_send_route_fails_ci(tmp_path: Path) -> None:
     )
     result = _run_checker(root)
     assert result.returncode == 1
-    assert "banned-route route /api/ops/send contains segment /send" in result.stdout
+    assert "banned-route route /api/ops/send has a path segment starting with send" in result.stdout
 
 
 def test_live_send_route_is_rejected_by_route_guard() -> None:
@@ -103,3 +104,40 @@ def test_policy_checks_every_real_ops_route() -> None:
     assert create_app() is not None
     violations = collect(REPO_ROOT)
     assert violations == [], format_violations(violations)
+
+
+@pytest.mark.parametrize("route_path", ["/sends", "/send/2", "/sender"])
+def test_send_variants_are_also_refused(tmp_path: Path, route_path: str) -> None:
+    """Segment prefixes count: /sends, /send/2 and /sender are all violations."""
+    root = _copy_project(tmp_path)
+    source = (
+        "from fastapi import APIRouter\n\nrouter = APIRouter(prefix=\"/api/ops\")\n\n\n"
+        "@router.post(\"" + route_path + "\")\n"
+        "def handler() -> dict:\n    return {}\n"
+    )
+    (root / "ops" / "variant_routes.py").write_text(source, encoding="utf-8")
+    result = _run_checker(root)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "VIOLATION ops/variant_routes.py:6 banned-route" in result.stdout
+    assert "RESULT: FAIL (1 violation(s))" in result.stdout
+
+
+@pytest.mark.parametrize("bad_path", ["/api/ops/sends", "/api/ops/send/2", "/api/ops/sender"])
+def test_runtime_guard_matches_the_static_rule(bad_path: str) -> None:
+    from ops.route_guard import banned_segment_in
+
+    assert banned_segment_in(bad_path) == "send"
+
+
+def test_create_app_survives_missing_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx is the hard dependency; a requests-less deploy must still start."""
+    from app.security import outbound as ob
+
+    monkeypatch.setattr(ob, "requests", None)
+    monkeypatch.setattr(ob, "_INSTALLED", False)
+    monkeypatch.setattr(ob, "_REQUESTS_PATCHED", False)
+    app = create_app()
+    assert app is not None
+    assert ob.guard_installed() is True
+    assert getattr(httpx.Client.send, "_ops_global_guard", None) == "httpx.Client.send"
+    assert ob.requests_patched() is False

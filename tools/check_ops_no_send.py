@@ -97,6 +97,24 @@ def _router_prefix(tree: ast.Module) -> str:
     return ""
 
 
+def banned_word_in_path(path: str) -> str | None:
+    """Return the banned word when any segment of the path starts with it.
+
+    Matching on the whole segment string is not enough: /api/ops/sends and
+    /api/ops/send/2 would slip through a "/send" substring test. A segment
+    that merely *starts* with the word is refused too (/sender), which is
+    deliberately fail-closed: for a no-send boundary, over-blocking is the
+    safe direction and a false positive is fixed by renaming the route.
+    """
+    for segment in path.lower().split("/"):
+        if not segment:
+            continue
+        for word in BANNED_ROUTE_SEGMENTS:
+            if segment.startswith(word):
+                return word
+    return None
+
+
 def scan_routes(root: Path) -> list[dict]:
     violations: list[dict] = []
     for path in iter_python_files(root):
@@ -121,11 +139,9 @@ def scan_routes(root: Path) -> list[dict]:
                 full = (prefix.rstrip("/") + "/" + first.value.lstrip("/")).replace("//", "/")
                 if not full.startswith("/api/ops"):
                     continue
-                lowered = full.lower()
-                for segment in BANNED_ROUTE_SEGMENTS:
-                    if "/" + segment in lowered:
-                        violations.append({"path": rel, "line": decorator.lineno, "rule": "banned-route", "detail": "route " + full + " contains segment /" + segment})
-                        break
+                hit = banned_word_in_path(full)
+                if hit:
+                    violations.append({"path": rel, "line": decorator.lineno, "rule": "banned-route", "detail": "route " + full + " has a path segment starting with " + hit})
     return violations
 
 

@@ -75,6 +75,22 @@ def ac2_send_route() -> None:
         )
         _write("ac2-route-test.log", "command: python -m pytest -q tests/test_ci_gate.py -k send_route\nexit_code: %d\n\n%s\n" % (code2, out2))
 
+    # Variants: a "/send" substring test would miss /sends and /send/2, so the
+    # rule matches on segment prefixes instead. Both variants are injected here.
+    with tempfile.TemporaryDirectory() as tmp:
+        project = _copy_project(Path(tmp))
+        (project / "ops" / "variant_routes.py").write_text(
+            "from fastapi import APIRouter\n\nrouter = APIRouter(prefix=\"/api/ops\")\n\n\n"
+            "@router.post(\"/sends\")\ndef handler_a() -> dict:\n    return {}\n\n\n"
+            "@router.post(\"/send/2\")\ndef handler_b() -> dict:\n    return {}\n", encoding="utf-8",
+        )
+        code3, out3 = _run([sys.executable, "tools/check_ops_no_send.py", "--root", "."], project)
+        _write(
+            "ac2-variants.log",
+            "command: checker on a tree with POST /api/ops/sends and POST /api/ops/send/2\n"
+            "exit_code: %d\n\n%s\n" % (code3, out3),
+        )
+
 
 def ac3_outbound_blocked() -> None:
     audit_rel = Path("var") / "audit" / "ops-outbound.log"

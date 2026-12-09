@@ -36,9 +36,12 @@ Setting the variable replaces the defaults entirely (it is not additive).
 1. **Static (CI, fail-closed).** `tools/check_ops_no_send.py` parses every file
    under `ops/` with `ast` and fails on a mail/SMS/IM/official-account/social
    SDK import, on `httpx`/`requests` imported outside the two audited clients,
-   and on an `/api/ops` route containing `send`, `publish`, `push` or
-   `broadcast`. A file that does not parse is itself a violation, so a broken
-   or BOM-prefixed file cannot slip through.
+   and on an `/api/ops` route whose **path segment starts with** `send`,
+   `publish`, `push` or `broadcast`. Segment-prefix matching catches the
+   variants a `/send` substring test misses: `/sends`, `/send/2`, `/sender`.
+   That is deliberately fail-closed (a `/publisher-report` would be refused
+   too; rename it). A file that does not parse is itself a violation, so a
+   broken or BOM-prefixed file cannot slip through.
 2. **Runtime (transport, in-process).** `app/security/outbound.py` installs the
    host allow-list on the httpx/requests transports *and*, via
    `install_global_guard()`, on the library entry points themselves
@@ -46,7 +49,9 @@ Setting the variable replaces the defaults entirely (it is not additive).
    `requests.Session.send`, `requests.request`). `create_app()` calls both
    `assert_app_policy()` and `install_global_guard()`, so a developer who
    forgets the guarded factory — or builds a bare `httpx.Client()` — is still
-   blocked before a socket opens.
+   blocked before a socket opens. `httpx` is a hard dependency and is always
+   patched; `requests` is optional and is patched only when installed, so an
+   httpx-only deployment still starts (`requests_patched()` reports which).
 
 `localhost`, `127.0.0.1`, `10.x`, `172.16.x` and `192.168.x` get **no implicit
 pass**: they are ordinary hosts and must be listed explicitly. Trial-and-error

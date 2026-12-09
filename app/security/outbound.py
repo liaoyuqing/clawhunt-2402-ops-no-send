@@ -11,7 +11,11 @@ import os
 from urllib.parse import urlsplit
 
 import httpx
-import requests
+
+try:  # requests is optional; httpx is the hard dependency
+    import requests
+except ImportError:  # pragma: no cover - exercised by the optional-lib test
+    requests = None  # type: ignore[assignment]
 
 from app.security import audit
 
@@ -25,6 +29,15 @@ DEFAULT_ALLOWED_HOSTS = frozenset({"gateway.internal.corp", "review-queue.intern
 # Native implementations captured before install_global_guard() patches them.
 _ORIGINALS: dict[str, object] = {}
 _INSTALLED = False
+_REQUESTS_PATCHED = False
+
+# The requests adapter has to inherit from the real base class when the
+# package exists; when it does not, the class still has to be importable so
+# that an httpx-only deployment can start.
+if requests is not None:
+    _RequestsBaseAdapter = requests.adapters.BaseAdapter
+else:  # pragma: no cover - exercised by the optional-lib test
+    _RequestsBaseAdapter = object
 
 
 class OutboundBlocked(Exception):
@@ -127,7 +140,7 @@ class AsyncWhitelistTransport(httpx.AsyncBaseTransport):
         await self._delegate.aclose()
 
 
-class WhitelistAdapter(requests.adapters.BaseAdapter):
+class WhitelistAdapter(_RequestsBaseAdapter):
     """requests adapter wrapper that blocks non allow-listed hosts."""
 
     def __init__(
@@ -170,6 +183,8 @@ def guarded_requests_session(
     client_name: str,
     inner_adapter: requests.adapters.BaseAdapter | None = None,
 ) -> requests.Session:
+    if requests is None:  # pragma: no cover - optional dependency
+        raise RuntimeError("requests is not installed; use guarded_httpx_client instead")
     session = requests.Session()
     adapter = WhitelistAdapter(
         inner_adapter if inner_adapter is not None else requests.adapters.HTTPAdapter(),
@@ -198,22 +213,18 @@ def install_global_guard() -> bool:
     Idempotent: the first call patches, later calls are a no-op and report
     False (nothing to do).
     """
-    global _INSTALLED
+    global _INSTALLED, _REQUESTS_PATCHED
     if _INSTALLED:
         return False
 
     native_client_send = httpx.Client.send
     native_async_send = httpx.AsyncClient.send
     native_httpx_request = httpx.request
-    native_requests_send = requests.Session.send
-    native_requests_request = requests.request
 
     _ORIGINALS.update({
         "httpx.Client.send": native_client_send,
         "httpx.AsyncClient.send": native_async_send,
         "httpx.request": native_httpx_request,
-        "requests.Session.send": native_requests_send,
-        "requests.request": native_requests_request,
     })
 
     def guarded_client_send(self, request, *args, **kwargs):
@@ -232,35 +243,59 @@ def install_global_guard() -> bool:
         check_url(url, client="httpx.request")
         return native_httpx_request(method, url, *args, **kwargs)
 
-    def guarded_requests_send(self, request, *args, **kwargs):
-        label = getattr(self, "_ops_client_name", "requests.Session.send")
-        check_url(request.url, client=label)
-        return native_requests_send(self, request, *args, **kwargs)
-
-    def guarded_requests_request(method, url, *args, **kwargs):
-        check_url(url, client="requests.request")
-        return native_requests_request(method, url, *args, **kwargs)
-
     for fn, label in (
         (guarded_client_send, "httpx.Client.send"),
         (guarded_async_send, "httpx.AsyncClient.send"),
         (guarded_httpx_request, "httpx.request"),
-        (guarded_requests_send, "requests.Session.send"),
-        (guarded_requests_request, "requests.request"),
     ):
         setattr(fn, "_ops_global_guard", label)
 
     httpx.Client.send = guarded_client_send
     httpx.AsyncClient.send = guarded_async_send
     httpx.request = guarded_httpx_request
-    requests.Session.send = guarded_requests_send
-    requests.request = guarded_requests_request
+
+    # requests is optional: httpx is a hard dependency of this service, but a
+    # deployment that only uses httpx must not break at startup because the
+    # requests package is absent. When it is present, patch it too.
+    if requests is not None:
+        _install_requests_guard(requests)
+        _REQUESTS_PATCHED = True
+
     _INSTALLED = True
     return True
 
 
+def _install_requests_guard(requests_module) -> None:
+    """Patch requests entry points; called only when the package imported."""
+    native_send = requests_module.Session.send
+    native_request = requests_module.request
+    _ORIGINALS.update({
+        "requests.Session.send": native_send,
+        "requests.request": native_request,
+    })
+
+    def guarded_send(self, request, *args, **kwargs):
+        label = getattr(self, "_ops_client_name", "requests.Session.send")
+        check_url(request.url, client=label)
+        return native_send(self, request, *args, **kwargs)
+
+    def guarded_request(method, url, *args, **kwargs):
+        check_url(url, client="requests.request")
+        return native_request(method, url, *args, **kwargs)
+
+    setattr(guarded_send, "_ops_global_guard", "requests.Session.send")
+    setattr(guarded_request, "_ops_global_guard", "requests.request")
+    requests_module.Session.send = guarded_send
+    requests_module.request = guarded_request
+
+
 def guard_installed() -> bool:
     return _INSTALLED
+
+
+def requests_patched() -> bool:
+    """True only when the optional requests package was present and patched."""
+    return _REQUESTS_PATCHED
 
 
 def originals() -> dict[str, object]:
