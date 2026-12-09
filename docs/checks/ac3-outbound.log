@@ -1,0 +1,14 @@
+command: python tools/probe_outbound.py (ops client -> non-allowlisted host)
+exit_code: 0
+
+OutboundBlocked: host=social-platform.example client=ops-gateway
+OutboundBlocked: host=sms-gateway.example client=ops-review-queue
+OutboundBlocked: host=broadcast.example client=ops-gateway
+blocked=3 audit_log=E:\Temp\tmpbr46cm0o\ops-audit.jsonl
+
+
+--- audit log (OPS_AUDIT_LOG_PATH) ---
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "social-platform.example", "path": "https://social-platform.example/v1/context", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:11:22+0800"}
+{"client": "ops-review-queue", "decision": "deny", "event": "outbound_blocked", "host": "sms-gateway.example", "path": "https://sms-gateway.example/v1/items", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:11:23+0800"}
+{"client": "ops-gateway", "decision": "deny", "event": "outbound_blocked", "host": "broadcast.example", "path": "https://broadcast.example/v1/publish", "reason": "host_not_allowlisted", "ts": "2026-12-09T11:11:23+0800"}
+

@@ -1,0 +1,7 @@
+branch: tests/fixtures-style copy with ops/mailer.py importing smtplib
+command: python tools/check_ops_no_send.py
+exit_code: 1
+
+VIOLATION ops/mailer.py:1 banned-import imports smtplib
+RESULT: FAIL (1 violation(s))
+

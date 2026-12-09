@@ -1,0 +1,5 @@
+command: python tools/check_ops_no_send.py  (clean tree)
+exit_code: 0
+
+RESULT: PASS (ops has no sending surface)
+
